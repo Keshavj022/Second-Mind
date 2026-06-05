@@ -1,0 +1,426 @@
+# Gmail source spec for Second Mind.
+# Based on the Coral community gmail spec
+# (vendor/coral/sources/community/gmail/manifest.yaml) and adapted for the
+# Second Mind backend: read-only, OAuth authorization-code (PKCE), Google APIs.
+#
+# Privacy stance (Second Mind CLAUDE.md sections 1.4 / 15): we want patterns,
+# not content. We expose ids, thread ids, snippets, label metadata, and the
+# message_detail function returns METADATA-format headers only (Subject, From,
+# To, Date) plus envelope metadata — never the message body.
+#
+# Scope choice: gmail.readonly is used (NOT gmail.metadata) because the
+# messages.list / threads.list `q` search param requires full-read scope; the
+# metadata-only scope rejects requests that include `q`. We still only ever
+# request format=METADATA for message detail, so no bodies are fetched.
+
+name: gmail
+version: 0.1.0
+dsl_version: 3
+backend: http
+
+description: >-
+  Read-only Gmail access (messages, threads, labels) over Google OAuth.
+  Exposes ids/snippets/label metadata for pattern analysis; the message_detail
+  function returns header-only (METADATA) fields, never message bodies.
+
+inputs:
+  GMAIL_OAUTH_CLIENT_ID:
+    kind: secret
+    hint: |
+      Google Cloud OAuth 2.0 Client ID for a "Desktop app" client with the
+      Gmail API enabled. Used only during the guided OAuth flow.
+  GMAIL_OAUTH_CLIENT_SECRET:
+    kind: secret
+    hint: |
+      Google Cloud OAuth 2.0 Client Secret for the Desktop app client above.
+      Sent only to Google's token endpoint during OAuth; never to Gmail.
+  GMAIL_ACCESS_TOKEN:
+    kind: secret
+    hint: |
+      Google Gmail OAuth 2.0 access token with the gmail.readonly scope.
+      Paste the access token value itself, without a `Bearer ` prefix, or use
+      the guided "Connect Gmail" OAuth flow which fills this in for you.
+
+      The OAuth flow requests:
+      https://www.googleapis.com/auth/gmail.readonly
+      See https://developers.google.com/gmail/api/auth/scopes.
+
+      Note: gmail.readonly is a restricted scope. Publishing an app publicly
+      requires Google OAuth verification. gmail.metadata is insufficient here
+      because the messages/threads tables support a `q` search filter, which
+      requires at least gmail.readonly per the Gmail API docs.
+    credential:
+      methods:
+        - type: oauth
+          label: Connect Gmail
+          description: Use Google OAuth to retrieve a Gmail access token.
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: required
+            redirect_uri: http://127.0.0.1/oauth/callback
+            redirect_uri_port_mode: random
+            endpoints:
+              authorization_url: https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent
+              token_url: https://oauth2.googleapis.com/token
+            client:
+              id:
+                input: GMAIL_OAUTH_CLIENT_ID
+              secret:
+                input: GMAIL_OAUTH_CLIENT_SECRET
+                transport: request_body
+            scopes:
+              scope:
+                delimiter: space
+                values:
+                  - https://www.googleapis.com/auth/gmail.readonly
+        - type: source_config
+          label: Paste access token
+          description: Paste an existing Gmail OAuth access token.
+
+base_url: "https://gmail.googleapis.com/gmail/v1/users/me"
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: "Bearer {{input.GMAIL_ACCESS_TOKEN}}"
+
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+
+rate_limit:
+  extra_statuses:
+    - 429
+  retry_after_header: Retry-After
+
+test_queries:
+  - SELECT id, name, type FROM gmail.labels LIMIT 5
+  - SELECT id, thread_id FROM gmail.messages LIMIT 1
+  - SELECT id, snippet, history_id FROM gmail.threads LIMIT 1
+
+tables:
+  # users.messages.list returns only { id, threadId } per message plus a
+  # nextPageToken and resultSizeEstimate. Full header metadata for an id is
+  # available via the message_detail(id) function below.
+  - name: messages
+    description: >
+      Message ids and thread ids from the authenticated user's mailbox
+      (users.messages.list). Use the `q` filter to bind Gmail's search operator
+      (e.g. "from:someone after:2024/01/01"), and `label_ids` to scope to a
+      single label (INBOX, SENT, ...). Full header metadata for an id is
+      available via message_detail(id).
+    fetch_limit_default: 100
+    filters:
+      - name: q
+        required: false
+      - name: label_ids
+        required: false
+      - name: include_spam_trash
+        required: false
+    request:
+      method: GET
+      path: /messages
+      query:
+        - name: q
+          from: filter
+          key: q
+        - name: labelIds
+          from: filter
+          key: label_ids
+        - name: includeSpamTrash
+          from: filter_bool
+          key: include_spam_trash
+    response:
+      rows_path:
+        - messages
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 100
+        max: 500
+        query_param: maxResults
+    columns:
+      - name: q
+        type: Utf8
+        nullable: true
+        virtual: true
+        description: Optional Gmail search query (the `q` param).
+        expr:
+          kind: from_filter
+          key: q
+      - name: label_ids
+        type: Utf8
+        nullable: true
+        virtual: true
+        description: Optional label id filter (e.g. INBOX, SENT).
+        expr:
+          kind: from_filter
+          key: label_ids
+      - name: include_spam_trash
+        type: Boolean
+        nullable: true
+        virtual: true
+        description: Whether to include SPAM and TRASH in results.
+        expr:
+          kind: from_filter
+          key: include_spam_trash
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Immutable message id.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: thread_id
+        type: Utf8
+        nullable: true
+        description: Id of the thread the message belongs to (threadId).
+        expr:
+          kind: path
+          path:
+            - threadId
+
+  - name: threads
+    description: >
+      Threads in the authenticated user's mailbox (users.threads.list).
+      Returns id, snippet, and historyId per thread. Use the `q` filter to bind
+      Gmail's search operator, and `label_ids` to scope to a single label.
+    fetch_limit_default: 100
+    filters:
+      - name: q
+        required: false
+      - name: label_ids
+        required: false
+      - name: include_spam_trash
+        required: false
+    request:
+      method: GET
+      path: /threads
+      query:
+        - name: q
+          from: filter
+          key: q
+        - name: labelIds
+          from: filter
+          key: label_ids
+        - name: includeSpamTrash
+          from: filter_bool
+          key: include_spam_trash
+    response:
+      rows_path:
+        - threads
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 100
+        max: 500
+        query_param: maxResults
+    columns:
+      - name: q
+        type: Utf8
+        nullable: true
+        virtual: true
+        description: Optional Gmail search query (the `q` param).
+        expr:
+          kind: from_filter
+          key: q
+      - name: label_ids
+        type: Utf8
+        nullable: true
+        virtual: true
+        description: Optional label id filter (e.g. INBOX, SENT).
+        expr:
+          kind: from_filter
+          key: label_ids
+      - name: include_spam_trash
+        type: Boolean
+        nullable: true
+        virtual: true
+        description: Whether to include SPAM and TRASH in results.
+        expr:
+          kind: from_filter
+          key: include_spam_trash
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Immutable thread id.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet
+        type: Utf8
+        nullable: true
+        description: A short part of the thread's most recent message text.
+        expr:
+          kind: path
+          path:
+            - snippet
+      - name: history_id
+        type: Utf8
+        nullable: true
+        description: Id of the last history record that modified this thread (historyId).
+        expr:
+          kind: path
+          path:
+            - historyId
+
+  - name: labels
+    description: >
+      Labels in the authenticated user's mailbox (users.labels.list).
+      Includes system labels (INBOX, SENT, DRAFT, SPAM, TRASH) and user labels.
+      This endpoint is not paginated.
+    request:
+      method: GET
+      path: /labels
+    response:
+      rows_path:
+        - labels
+    pagination:
+      mode: none
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Immutable label id.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: name
+        type: Utf8
+        nullable: true
+        description: Display name of the label.
+        expr:
+          kind: path
+          path:
+            - name
+      - name: type
+        type: Utf8
+        nullable: true
+        description: Owner type of the label, either system or user.
+        expr:
+          kind: path
+          path:
+            - type
+      - name: message_list_visibility
+        type: Utf8
+        nullable: true
+        description: Whether the label shows in the message list (messageListVisibility).
+        expr:
+          kind: path
+          path:
+            - messageListVisibility
+      - name: label_list_visibility
+        type: Utf8
+        nullable: true
+        description: Whether the label shows in the label list (labelListVisibility).
+        expr:
+          kind: path
+          path:
+            - labelListVisibility
+
+# Per-message header metadata. format=METADATA returns headers only (no body),
+# matching the Second Mind privacy stance (patterns, not content). The four
+# Subject/From/To/Date headers are surfaced as flattened columns. The id arg
+# is templated directly into the request path.
+functions:
+  - name: message_detail
+    kind: table
+    description: >
+      Fetch header-only metadata for a single message id
+      (users.messages.get?format=METADATA). Returns id, threadId, label ids,
+      snippet, internalDate, sizeEstimate, and the Subject/From/To/Date headers.
+      No message body is returned. Call as
+      gmail.message_detail(id => '<message_id>').
+    args:
+      - name: id
+        required: true
+        bind:
+          arg: id
+    request:
+      method: GET
+      path: /messages/{{arg.id}}
+      query:
+        - name: format
+          from: literal
+          value: METADATA
+        - name: metadataHeaders
+          from: literal
+          value: Subject
+    response:
+      rows_path: []
+      row_strategy: direct
+    pagination:
+      mode: none
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Immutable message id.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: thread_id
+        type: Utf8
+        nullable: true
+        description: Id of the thread (threadId).
+        expr:
+          kind: path
+          path:
+            - threadId
+      - name: label_ids
+        type: Json
+        nullable: true
+        description: Array of label ids applied to the message (labelIds).
+        expr:
+          kind: path
+          path:
+            - labelIds
+      - name: snippet
+        type: Utf8
+        nullable: true
+        description: Short snippet of the message text.
+        expr:
+          kind: path
+          path:
+            - snippet
+      - name: internal_date
+        type: Utf8
+        nullable: true
+        description: Internal message creation timestamp, ms since epoch (internalDate).
+        expr:
+          kind: path
+          path:
+            - internalDate
+      - name: size_estimate
+        type: Int64
+        nullable: true
+        description: Estimated size in bytes of the message (sizeEstimate).
+        expr:
+          kind: path
+          path:
+            - sizeEstimate
+      - name: headers
+        type: Json
+        nullable: true
+        description: >
+          Header objects from format=METADATA (each has name and value),
+          including Subject/From/To/Date. Query with json_get_* functions.
+        expr:
+          kind: path
+          path:
+            - payload
+            - headers

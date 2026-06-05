@@ -1,0 +1,195 @@
+# Spotify — custom Coral source spec (HTTP, OAuth Authorization Code + PKCE).
+# Listening history & taste: recently played, top tracks/artists, saved tracks, playlists.
+name: spotify
+version: 0.1.0
+dsl_version: 3
+backend: http
+base_url: "https://api.spotify.com/v1"
+
+test_queries:
+  - "SELECT track__name FROM spotify.recently_played LIMIT 1"
+  - "SELECT name FROM spotify.playlists LIMIT 1"
+
+inputs:
+  SPOTIFY_CLIENT_ID:
+    kind: secret
+    hint: "Spotify app Client ID (Developer Dashboard). Public client — no secret needed for PKCE."
+  SPOTIFY_ACCESS_TOKEN:
+    kind: secret
+    hint: "Spotify OAuth access token. Use OAuth setup below, or paste a token with the listed scopes."
+    credential:
+      methods:
+        - type: oauth
+          label: "Connect with Spotify"
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: required
+            # Spotify rejects http redirect URIs WITHOUT an explicit port, and rejects
+            # `localhost`. A fixed loopback port is required because Spotify demands an
+            # EXACT match against the URI registered in the dashboard (random ports can't
+            # match). Register exactly:  http://127.0.0.1:8888/oauth/callback
+            redirect_uri: "http://127.0.0.1:8888/oauth/callback"
+            redirect_uri_port_mode: fixed
+            endpoints:
+              authorization_url: "https://accounts.spotify.com/authorize"
+              token_url: "https://accounts.spotify.com/api/token"
+            client:
+              id:
+                input: SPOTIFY_CLIENT_ID
+            scopes:
+              scope:
+                delimiter: space
+                values:
+                  - user-read-recently-played
+                  - user-top-read
+                  - user-library-read
+                  - playlist-read-private
+                  - user-read-playback-state
+        - type: source_config
+          label: "Paste access token"
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: "Bearer {{input.SPOTIFY_ACCESS_TOKEN}}"
+
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+
+rate_limit:
+  extra_statuses: [429]
+  retry_after_header: Retry-After
+
+tables:
+  # Recently played — cursor-paginated via the `before` (epoch-ms) cursor in cursors.before.
+  - name: recently_played
+    description: "Tracks the user recently played (most recent first)."
+    request:
+      method: GET
+      path: /me/player/recently-played
+    response:
+      rows_path: [items]
+    pagination:
+      mode: cursor_query
+      cursor_param: before
+      response_cursor_path: [cursors, before]
+      page_size:
+        default: 50
+        max: 50
+        query_param: limit
+    columns:
+      - { name: played_at, type: Timestamp }
+      - { name: track__id, type: Utf8 }
+      - { name: track__name, type: Utf8 }
+      - { name: track__album__name, type: Utf8 }
+      - { name: track__duration_ms, type: Int64 }
+      - { name: track__artists, type: Json, description: "Array of {id,name}; query with json_get_*." }
+      - { name: context__type, type: Utf8 }
+
+  # Top tracks — windowed by time_range (short_term | medium_term | long_term).
+  - name: top_tracks
+    description: "The user's top tracks over a time window."
+    request:
+      method: GET
+      path: /me/top/tracks
+      query:
+        - { name: time_range, from: filter, key: time_range }
+    response:
+      rows_path: [items]
+    pagination:
+      mode: offset
+      offset_param: offset
+      offset_start: 0
+      page_size:
+        default: 50
+        max: 50
+        query_param: limit
+    filters:
+      - { name: time_range, type: Utf8, description: "short_term | medium_term | long_term", required: false }
+    columns:
+      - { name: id, type: Utf8 }
+      - { name: name, type: Utf8 }
+      - { name: album__name, type: Utf8 }
+      - { name: artists, type: Json }
+      - { name: popularity, type: Int64 }
+      - { name: duration_ms, type: Int64 }
+
+  # Top artists — same time_range windowing.
+  - name: top_artists
+    description: "The user's top artists over a time window."
+    request:
+      method: GET
+      path: /me/top/artists
+      query:
+        - { name: time_range, from: filter, key: time_range }
+    response:
+      rows_path: [items]
+    pagination:
+      mode: offset
+      offset_param: offset
+      offset_start: 0
+      page_size:
+        default: 50
+        max: 50
+        query_param: limit
+    filters:
+      - { name: time_range, type: Utf8, description: "short_term | medium_term | long_term", required: false }
+    columns:
+      - { name: id, type: Utf8 }
+      - { name: name, type: Utf8 }
+      - { name: genres, type: Json }
+      - { name: popularity, type: Int64 }
+      - { name: followers__total, type: Int64 }
+
+  # Saved (liked) tracks — offset-paginated; rows wrap the track under .track.
+  - name: saved_tracks
+    description: "Tracks saved to the user's library."
+    request:
+      method: GET
+      path: /me/tracks
+    response:
+      rows_path: [items]
+    pagination:
+      mode: offset
+      offset_param: offset
+      offset_start: 0
+      page_size:
+        default: 50
+        max: 50
+        query_param: limit
+    columns:
+      - { name: added_at, type: Timestamp }
+      - { name: track__id, type: Utf8 }
+      - { name: track__name, type: Utf8 }
+      - { name: track__album__name, type: Utf8 }
+      - { name: track__duration_ms, type: Int64 }
+
+  # Playlists owned/followed by the user.
+  - name: playlists
+    description: "Playlists the user owns or follows."
+    request:
+      method: GET
+      path: /me/playlists
+    response:
+      rows_path: [items]
+    pagination:
+      mode: offset
+      offset_param: offset
+      offset_start: 0
+      page_size:
+        default: 50
+        max: 50
+        query_param: limit
+    columns:
+      - { name: id, type: Utf8 }
+      - { name: name, type: Utf8 }
+      - { name: owner__id, type: Utf8 }
+      - { name: owner__display_name, type: Utf8 }
+      - { name: tracks__total, type: Int64 }
+      - { name: collaborative, type: Boolean }
+      - { name: public, type: Boolean }

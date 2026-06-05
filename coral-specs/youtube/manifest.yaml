@@ -1,0 +1,445 @@
+name: youtube
+version: 0.1.0
+dsl_version: 3
+backend: http
+description: >-
+  Query the authenticated user's YouTube subscriptions, liked videos, recent
+  channel activity, playlists, and channel statistics via the YouTube Data
+  API v3. Read-only. For watch history and search history (which the public API
+  no longer exposes), use the companion file-backed source `youtube_history`
+  (coral-specs/youtube/takeout.yaml), seeded from a Google Takeout export.
+inputs:
+  YOUTUBE_API_BASE:
+    kind: variable
+    default: https://www.googleapis.com/youtube/v3
+    hint: |
+      Base URL for the YouTube Data API v3. Keep the default unless you are
+      testing against a mock YouTube-compatible API.
+  YOUTUBE_ACCESS_TOKEN:
+    kind: secret
+    hint: |
+      Google OAuth 2.0 access token with the YouTube readonly scope
+      (https://www.googleapis.com/auth/youtube.readonly). Paste the token
+      value itself, without a `Bearer ` prefix.
+
+      For the guided OAuth flow, enable the YouTube Data API v3 in a Google
+      Cloud project and create an OAuth 2.0 client of type "Desktop app".
+      The guided method uses that client ID and client secret, then requests
+      the youtube.readonly scope. See
+      https://support.google.com/cloud/answer/6158849 for client setup and
+      https://developers.google.com/youtube/v3/guides/auth/installed-apps
+      for the installed-app OAuth flow.
+    credential:
+      methods:
+        - type: oauth
+          label: Connect YouTube
+          description: Use Google OAuth to retrieve a YouTube access token.
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: required
+            redirect_uri: http://127.0.0.1/oauth/callback
+            redirect_uri_port_mode: random
+            endpoints:
+              authorization_url: https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent
+              token_url: https://oauth2.googleapis.com/token
+            client:
+              id:
+                input: YOUTUBE_OAUTH_CLIENT_ID
+              secret:
+                input: YOUTUBE_OAUTH_CLIENT_SECRET
+                transport: request_body
+            scopes:
+              scope:
+                delimiter: space
+                values:
+                  - https://www.googleapis.com/auth/youtube.readonly
+        - type: source_config
+          label: Paste access token
+          description: Paste an existing YouTube OAuth access token.
+  YOUTUBE_OAUTH_CLIENT_ID:
+    kind: secret
+    required: false
+    hint: >-
+      Google OAuth 2.0 "Desktop app" client ID. Only needed for the guided
+      OAuth flow; not required when pasting an access token directly.
+  YOUTUBE_OAUTH_CLIENT_SECRET:
+    kind: secret
+    required: false
+    hint: >-
+      Google OAuth 2.0 "Desktop app" client secret. Only needed for the guided
+      OAuth flow; not required when pasting an access token directly.
+base_url: "{{input.YOUTUBE_API_BASE}}"
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: "Bearer {{input.YOUTUBE_ACCESS_TOKEN}}"
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+test_queries:
+  - SELECT id, snippet__title FROM youtube.subscriptions LIMIT 1
+  - SELECT id, snippet__title FROM youtube.liked_videos LIMIT 1
+  - SELECT id, snippet__title, statistics__subscriber_count FROM youtube.channels LIMIT 1
+tables:
+  - name: subscriptions
+    description: >
+      Channels the authenticated user is subscribed to. Each row is a
+      subscription resource; snippet__resource_id__channel_id is the
+      subscribed channel's ID.
+    guide: >
+      `SELECT id, snippet__title, snippet__resource_id__channel_id FROM
+      youtube.subscriptions LIMIT 50`.
+    request:
+      method: GET
+      path: /subscriptions
+      query:
+        - name: part
+          from: literal
+          value: snippet
+        - name: mine
+          from: literal
+          value: "true"
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 50
+        max: 50
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Subscription resource ID (not the channel ID).
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet__title
+        type: Utf8
+        nullable: true
+        description: Title of the subscribed channel.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - title
+      - name: snippet__resource_id__channel_id
+        type: Utf8
+        nullable: true
+        description: Channel ID of the subscribed channel.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - resourceId
+            - channelId
+      - name: snippet__published_at
+        type: Timestamp
+        nullable: true
+        description: When the subscription was created (ISO 8601).
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - snippet
+              - publishedAt
+
+  - name: liked_videos
+    description: >
+      Videos the authenticated user has rated "like", via videos.list with
+      myRating=like. contentDetails__duration is an ISO 8601 duration string
+      (e.g. PT15M33S).
+    guide: >
+      `SELECT id, snippet__title, snippet__channel_title FROM
+      youtube.liked_videos LIMIT 50`.
+    request:
+      method: GET
+      path: /videos
+      query:
+        - name: part
+          from: literal
+          value: snippet,contentDetails
+        - name: myRating
+          from: literal
+          value: like
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 50
+        max: 50
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: YouTube video ID.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet__title
+        type: Utf8
+        nullable: true
+        description: Video title.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - title
+      - name: snippet__channel_title
+        type: Utf8
+        nullable: true
+        description: Title of the channel that uploaded the video.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - channelTitle
+      - name: snippet__published_at
+        type: Timestamp
+        nullable: true
+        description: When the video was published (ISO 8601).
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - snippet
+              - publishedAt
+      - name: content_details__duration
+        type: Utf8
+        nullable: true
+        description: Video length as an ISO 8601 duration string (e.g. PT15M33S).
+        expr:
+          kind: path
+          path:
+            - contentDetails
+            - duration
+
+  - name: activity
+    description: >
+      Recent channel activity events for the authenticated user
+      (uploads, likes, subscriptions, etc.) via activities.list with mine=true.
+      snippet__type names the activity kind.
+    guide: >
+      `SELECT id, snippet__type, snippet__title FROM youtube.activity LIMIT 50`.
+    request:
+      method: GET
+      path: /activities
+      query:
+        - name: part
+          from: literal
+          value: snippet,contentDetails
+        - name: mine
+          from: literal
+          value: "true"
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 50
+        max: 50
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Activity resource ID.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet__type
+        type: Utf8
+        nullable: true
+        description: >
+          Activity type (upload, like, favorite, comment, subscription,
+          playlistItem, recommendation, bulletin, social).
+        expr:
+          kind: path
+          path:
+            - snippet
+            - type
+      - name: snippet__title
+        type: Utf8
+        nullable: true
+        description: Title associated with the activity.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - title
+      - name: snippet__published_at
+        type: Timestamp
+        nullable: true
+        description: When the activity occurred (ISO 8601).
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - snippet
+              - publishedAt
+
+  - name: playlists
+    description: >
+      Playlists owned by the authenticated user via playlists.list with
+      mine=true. content_details__item_count is the number of videos in the
+      playlist.
+    guide: >
+      `SELECT id, snippet__title, content_details__item_count FROM
+      youtube.playlists LIMIT 50`.
+    request:
+      method: GET
+      path: /playlists
+      query:
+        - name: part
+          from: literal
+          value: snippet,contentDetails
+        - name: mine
+          from: literal
+          value: "true"
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 50
+        max: 50
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Playlist ID.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet__title
+        type: Utf8
+        nullable: true
+        description: Playlist title.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - title
+      - name: content_details__item_count
+        type: Int64
+        nullable: true
+        description: Number of videos in the playlist.
+        expr:
+          kind: path
+          path:
+            - contentDetails
+            - itemCount
+
+  - name: channels
+    description: >
+      The channel owned by the authenticated user via channels.list with
+      mine=true. Statistics counts are returned by the API as string-encoded
+      integers and exposed here as Int64.
+    guide: >
+      `SELECT id, snippet__title, statistics__subscriber_count FROM
+      youtube.channels LIMIT 1`.
+    request:
+      method: GET
+      path: /channels
+      query:
+        - name: part
+          from: literal
+          value: snippet,statistics
+        - name: mine
+          from: literal
+          value: "true"
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 50
+        max: 50
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Channel ID.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: snippet__title
+        type: Utf8
+        nullable: true
+        description: Channel title.
+        expr:
+          kind: path
+          path:
+            - snippet
+            - title
+      # RESEARCH: statistics.subscriberCount/videoCount/viewCount are returned by
+      # the YouTube API as JSON strings (e.g. "1234"), not numbers. Declared as
+      # Int64 assuming Coral coerces numeric strings; if a value surfaces as NULL
+      # at query time, change these to Utf8 or wrap with a numeric expr.
+      - name: statistics__subscriber_count
+        type: Int64
+        nullable: true
+        description: Number of subscribers (hidden if the channel hides it).
+        expr:
+          kind: path
+          path:
+            - statistics
+            - subscriberCount
+      - name: statistics__video_count
+        type: Int64
+        nullable: true
+        description: Number of public videos uploaded by the channel.
+        expr:
+          kind: path
+          path:
+            - statistics
+            - videoCount
+      - name: statistics__view_count
+        type: Int64
+        nullable: true
+        description: Cumulative view count across the channel's videos.
+        expr:
+          kind: path
+          path:
+            - statistics
+            - viewCount

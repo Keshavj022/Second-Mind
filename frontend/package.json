@@ -1,0 +1,33 @@
+{
+  "name": "second-mind-frontend-next",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.7.7",
+    "@react-three/fiber": "^9.6.1",
+    "@react-three/postprocessing": "^3.0.4",
+    "@tanstack/react-query": "^5.100.14",
+    "framer-motion": "^12.40.0",
+    "gsap": "^3.13.0",
+    "lucide-react": "^0.460.0",
+    "next": "^15.5.0",
+    "playwright-core": "^1.60.0",
+    "postprocessing": "^6.39.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "recharts": "^2.15.0",
+    "three": "^0.184.0",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "tailwindcss": "^4.1.0"
+  }
+}

@@ -1,0 +1,385 @@
+@import "tailwindcss";
+
+/* Dark by default. Light is the alternate via [data-theme="light"]. */
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
+/* ============================================================================
+   Runtime design tokens. Palette + fonts taken from `Design elements/*.html`
+   and confirmed against `images/*.png`:
+     display = Space Grotesk, body = Inter, mono = JetBrains Mono
+     best = gold, present = cyan, shadow = coral (NOT indigo).
+   Raw names (--void) differ from the Tailwind token names (--color-void) mapped
+   in @theme below, so [data-theme] overrides cascade and JS can read raw names.
+   ============================================================================ */
+:root {
+  /* Surfaces — deep space (matches Design elements master --bg-0/--bg-1) */
+  --void: #050510; /* pure background (top of gradient) */
+  --void-2: #0a0a1f; /* bottom of gradient */
+  --deep: #0a0a1f; /* card / surface */
+  --veil: #11122a; /* elevated surface */
+  --mist: rgba(255, 255, 255, 0.08); /* hairline borders */
+  --haze: rgba(255, 255, 255, 0.14); /* hover borders */
+  /* Glass surface scale (whisper / low / raised) */
+  --surface-2: rgba(255, 255, 255, 0.02);
+  --surface-4: rgba(255, 255, 255, 0.04);
+  --surface-6: rgba(255, 255, 255, 0.06);
+
+  /* Inks (brightened for readability on the dark void) */
+  --ink: #f3f6fb;
+  --ink-soft: #c2c8d6;
+  --ink-faint: #8b93a6;
+  --ink-ghost: #5a6173;
+
+  /* Twin accents (do NOT change in light mode) */
+  --best: #f5c563;
+  --best-deep: #6e4f1a;
+  --best-glow: #ffe6a8;
+  --best-inflect: #b8e0a3;
+  --present: #7fb9d4;
+  --present-deep: #2a4858;
+  --present-glow: #a8d4e8;
+  --present-inflect: #a8d4e8;
+  --shadow: #c4554d;
+  --shadow-deep: #7a2f2b;
+  --shadow-glow: #e58a7f;
+  --shadow-inflect: #8a3a36;
+
+  /* Functional */
+  --positive: #6fb28b;
+  --warning: #c9a66b;
+  --drift: #c4554d;
+  --danger: #c46b6b;
+  --link: #8ab6f7;
+
+  /* Per-Coral-schema marks */
+  --schema-github: #c9d4e1;
+  --schema-notion: #cfc8be;
+  --schema-slack: #d8a8c4;
+  --schema-stripe: #a6b4f0;
+  --schema-spotify: #8fc9a6;
+  --schema-strava: #f0a878;
+  --schema-gmail: #e29a9a;
+  --schema-google_calendar: #8ab6f7;
+  --schema-youtube: #e29a9a;
+  --schema-reddit: #f0a878;
+  --schema-apple_health: #8fc9a6;
+  --schema-todoist: #e07a6a;
+  --schema-cal: #8ab6f7;
+  --schema-hn: #f0a878;
+  --schema-beehiiv: #f5c563;
+  --schema-second_mind: #f5c563;
+  --schema-default: #9aa3b2;
+
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-twin: cubic-bezier(0.2, 0.7, 0.2, 1); /* signature: nothing snaps, nothing bounces */
+  --dur-twin: 240ms;
+}
+
+[data-theme="light"] {
+  --void: #f6f4ee;
+  --void-2: #eee9dd;
+  --deep: #ffffff;
+  --veil: #f0ede4;
+  --mist: rgba(0, 0, 0, 0.1);
+  --haze: rgba(0, 0, 0, 0.16);
+  --ink: #21242b;
+  --ink-soft: #4a4f5a;
+  --ink-faint: #7b8190;
+  --ink-ghost: #b3b8c2;
+}
+
+/* Tailwind v4 theme mapping. Token name differs from the runtime var. */
+@theme inline {
+  --color-void: var(--void);
+  --color-deep: var(--deep);
+  --color-veil: var(--veil);
+  --color-mist: var(--mist);
+  --color-haze: var(--haze);
+
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-ink-ghost: var(--ink-ghost);
+
+  --color-best: var(--best);
+  --color-best-deep: var(--best-deep);
+  --color-best-glow: var(--best-glow);
+  --color-present: var(--present);
+  --color-present-deep: var(--present-deep);
+  --color-present-glow: var(--present-glow);
+  --color-shadow: var(--shadow);
+  --color-shadow-deep: var(--shadow-deep);
+  --color-shadow-glow: var(--shadow-glow);
+  --color-best-inflect: var(--best-inflect);
+  --color-present-inflect: var(--present-inflect);
+  --color-shadow-inflect: var(--shadow-inflect);
+
+  --color-surface-2: var(--surface-2);
+  --color-surface-4: var(--surface-4);
+  --color-surface-6: var(--surface-6);
+
+  --color-positive: var(--positive);
+  --color-warning: var(--warning);
+  --color-drift: var(--drift);
+  --color-danger: var(--danger);
+  --color-link: var(--link);
+
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SF Mono", monospace;
+
+  /* Type scale */
+  --text-display-2xl: 4.5rem;
+  --text-display-xl: 3rem;
+  --text-display-lg: 2.25rem;
+  --text-display: 1.5rem;
+  --text-heading: 1.25rem;
+  --text-body-lg: 1.0625rem;
+  --text-body: 0.9375rem;
+  --text-caption: 0.8125rem;
+  --text-mono: 0.875rem;
+}
+
+/* ============================================================================ Base */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background:
+    radial-gradient(1000px 700px at 50% 8%, rgba(127, 185, 212, 0.06), transparent 65%),
+    radial-gradient(900px 700px at 20% 80%, rgba(196, 85, 77, 0.05), transparent 65%),
+    radial-gradient(900px 800px at 85% 55%, rgba(245, 197, 99, 0.04), transparent 60%),
+    linear-gradient(180deg, var(--void) 0%, var(--void-2) 100%);
+  background-attachment: fixed;
+}
+
+[data-theme="light"] body {
+  background:
+    radial-gradient(1000px 700px at 50% 8%, rgba(127, 185, 212, 0.08), transparent 65%),
+    linear-gradient(180deg, var(--void) 0%, var(--void-2) 100%);
+}
+
+.container-inner {
+  max-width: 720px;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+.container-operator {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 1.5rem;
+}
+/* Faithful portrait column (~480px) for the Inner-mode mockup screens.
+   Pages that widen on desktop override max-width at the md breakpoint. */
+.container-portrait {
+  width: 100%;
+  max-width: 30rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+
+/* Operator-mode faint grid */
+.operator-grid {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--ink) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--ink) 4%, transparent) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ink-soft);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Pointer cursor on anything interactive (every page). */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+a[href],
+summary,
+label:has(input[type="checkbox"]),
+label:has(input[type="radio"]) {
+  cursor: pointer;
+}
+button:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+::selection {
+  background: var(--best);
+  color: var(--void);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* In-app reduced-motion override (Settings) — MotionSync sets this attribute on <html>.
+   Mirrors the @media rule so CSS-keyframe / inline-style animation also halts when the
+   user toggles "Reduce motion", not only when the OS preference is set. */
+[data-reduce-motion="true"] *,
+[data-reduce-motion="true"] *::before,
+[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes drift {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-2000px);
+  }
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orb-in {
+  from {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ============================================================================
+   Glass + motion — the Design-elements language.
+   .glass: the canonical card surface (160° white 5%→2% + blur(24px) + 1px mist
+   border + 22px radius). .glass-pill: the lighter chip/pill surface.
+   ============================================================================ */
+.glass {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02));
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--mist);
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 30px 60px -30px rgba(0, 0, 0, 0.6),
+    0 0 80px -20px rgba(127, 185, 212, 0.08);
+}
+.glass-pill {
+  background: var(--surface-4);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--mist);
+  border-radius: 16px;
+}
+
+/* Caret blink for the faux-input onboarding/capture prompts. */
+@keyframes caret-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+/* Animated gradient divider shimmer across the three twin hues. */
+@keyframes shimmer {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+/* Glowing CTA breath halo. */
+@keyframes cta-breathe {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.05);
+  }
+}
+/* Twinkling starfield dots (CSS, behind/around non-canvas surfaces). */
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* CSS-orb breathing pulse (2D fallback + tiny app-mark orbs). */
+@keyframes orb-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.05);
+    filter: brightness(1.16);
+  }
+}

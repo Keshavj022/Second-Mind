@@ -1,0 +1,78 @@
+# Second Mind internal source — exposes our own SQLite (as Parquet) to Coral so the
+# daily synthesis JOINs "what the user said" with "what the user did" in ONE query.
+# Populated automatically by app/sources/second_mind_export.py. __SM_DATA__ is
+# substituted with the absolute data directory at install time.
+name: second_mind
+version: 0.1.0
+dsl_version: 3
+backend: file
+test_queries:
+  - SELECT * FROM second_mind.thoughts LIMIT 1
+tables:
+  - name: thoughts
+    description: Captured thoughts (the raw "stated" stream).
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/thoughts/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: id, type: Utf8 }
+      - { name: content, type: Utf8 }
+      - { name: created_at, type: Timestamp }
+      - { name: mood_tag, type: Utf8 }
+      - { name: witness_only, type: Boolean }
+  - name: intentions
+    description: Intentions extracted from thoughts (stated goals to check behavior against).
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/intentions/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: id, type: Utf8 }
+      - { name: thought_id, type: Utf8 }
+      - { name: intention, type: Utf8 }
+      - { name: domain, type: Utf8 }
+      - { name: created_at, type: Timestamp }
+  - name: values
+    description: Flattened values inventory (Schwartz-derived), ranked.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/values/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: value_name, type: Utf8 }
+      - { name: rank, type: Int64 }
+      - { name: score, type: Float64 }
+      - { name: description, type: Utf8 }
+  - name: identity
+    description: The three identity answers (best/present/shadow).
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/identity/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: identity_kind, type: Utf8 }
+      - { name: content, type: Utf8 }
+      - { name: created_at, type: Timestamp }
+  - name: personality
+    description: Big Five (BFI-2-S) trait scores.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/personality/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: trait_name, type: Utf8 }
+      - { name: score, type: Float64 }
+      - { name: percentile, type: Float64 }
+  - name: twin_states
+    description: Latest twin states (weight, momentum, message) per twin.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/second_mind/twin_states/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: twin_name, type: Utf8 }
+      - { name: weight, type: Float64 }
+      - { name: momentum, type: Float64 }
+      - { name: todays_message, type: Utf8 }
+      - { name: synthesized_at, type: Timestamp }

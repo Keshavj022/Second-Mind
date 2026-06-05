@@ -1,0 +1,83 @@
+# ---- Secrets & local config ----
+.env
+.env.*
+!.env.example
+config.local.toml
+
+# ---- Runtime data (local-first; never commit) ----
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.parquet
+*.jsonl
+
+# ---- Vendored Coral repo (cloned for community/core specs; large) ----
+vendor/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+
+# ---- Tooling caches ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.hypothesis/
+
+# ---- Editor / OS ----
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ---- Misc ----
+*.log
+
+# ---- Frontend (Node / Vite / Next.js) ----
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+.vite/
+*.local
+.next/
+out/
+next-env.d.ts
+.turbo/
+playwright-report/
+test-results/
+
+# ---- Claude Code / agent tooling (local only) ----
+.claude/
+.claude-flow/
+.ruflo/
+.fleet/
+
+# ---- Build instruction / AI prompt files (not for end users) ----
+CLAUDE.md
+ROUTES.md
+
+# ---- Auto-generated artifacts ----
+openapi.json
+
+# ---- Design scratch files ----
+Design elements/
+
+# ---- Throwaway / debug artifacts ----
+onboarding-failure.png
+*-shot.mjs
+*.local.mjs

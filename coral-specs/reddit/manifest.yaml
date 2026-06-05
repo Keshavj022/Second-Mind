@@ -1,0 +1,192 @@
+name: reddit
+version: "0.1.0"
+dsl_version: 3
+backend: http
+description: >-
+  Read-only access to a single Reddit user's own activity via the Reddit API
+  (https://oauth.reddit.com). Exposes saved items, submitted posts, comments,
+  and subreddit subscriptions. Auth uses a Bearer access token obtained from a
+  Reddit "script" OAuth app via the password grant (see README). Listings are
+  cursor-paginated under data.children[].data.
+
+base_url: https://oauth.reddit.com
+
+# Reddit returns 429 with a Retry-After header when rate limited.
+rate_limit:
+  extra_statuses: [429]
+  retry_after_header: Retry-After
+
+# Coral automatically sends "User-Agent: coral".
+# RESEARCH: Reddit's API docs request a unique, descriptive User-Agent
+# (e.g. "platform:app-id:version (by /u/username)"). Coral forces
+# "User-Agent: coral" and does not allow overriding it here, so requests go out
+# as that. In practice Reddit accepts the generic agent for low-volume personal
+# use, but heavy use may be throttled or blocked. If that happens, the token
+# flow is unaffected; only request acceptance is at risk.
+
+inputs:
+  # ---- OAuth "script" app credentials (https://www.reddit.com/prefs/apps) ----
+  REDDIT_CLIENT_ID:
+    kind: secret
+    hint: "Reddit script app client id (the string under the app name at https://www.reddit.com/prefs/apps)."
+  REDDIT_CLIENT_SECRET:
+    kind: secret
+    hint: "Reddit script app secret (the 'secret' field on the app at https://www.reddit.com/prefs/apps)."
+  REDDIT_USERNAME:
+    kind: variable
+    hint: "Your Reddit username WITHOUT the u/ prefix. Used for OAuth password grant AND to build the /user/<name>/* paths."
+  REDDIT_PASSWORD:
+    kind: secret
+    hint: "Your Reddit account password (required by the script-app password grant). If 2FA is on, append the OTP as password:otp."
+
+  # ---- The Bearer token Coral sends on every request ----
+  ACCESS_TOKEN:
+    kind: secret
+    hint: >-
+      Reddit OAuth access token (Bearer). Easiest path: run the curl command in
+      this source's README to exchange your script-app credentials for a token,
+      then paste it here via "Paste token". Tokens expire after ~1 hour; re-run
+      the curl and re-paste, or script a refresh.
+    credential:
+      methods:
+        # RESEARCH: Reddit's installed/script OAuth does not use the browser
+        # authorization_code redirect flow that Coral's `type: oauth` method
+        # implements; script apps use the resource-owner password grant against
+        # https://www.reddit.com/api/v1/access_token. That grant is not
+        # expressible as authorization_code, so we expose ONLY source_config
+        # ("paste a token") here and document the curl-based token exchange in
+        # the README. If Coral later supports a password/client_credentials
+        # grant type, add it as a second method.
+        - type: source_config
+          label: "Paste Reddit access token"
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: "Bearer {{input.ACCESS_TOKEN}}"
+
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+
+tables:
+  # ---------------------------------------------------------------------------
+  - name: saved
+    description: >-
+      Posts and comments the authenticated user has saved. Mixed listing: each
+      row's "kind" is t1 (comment) or t3 (link/post). Useful fields live under
+      data.* and are flattened with the data__ prefix.
+    request:
+      method: GET
+      path: /user/{{input.REDDIT_USERNAME}}/saved
+      query:
+        - { name: raw_json, from: literal, value: "1" }
+    response:
+      rows_path: [data, children]
+    pagination:
+      mode: cursor_query
+      cursor_param: after
+      response_cursor_path: [data, after]
+      page_size: { default: 100, max: 100, query_param: limit }
+    columns:
+      - { name: kind, type: Utf8, nullable: true, description: "Thing type: t1=comment, t3=link/post." }
+      - { name: data__id, type: Utf8, nullable: true, description: "Base-36 id of the thing (without the kind prefix)." }
+      - { name: data__name, type: Utf8, nullable: true, description: "Fullname, e.g. t3_abc123 or t1_def456." }
+      - { name: data__subreddit, type: Utf8, nullable: true, description: "Subreddit the item belongs to (no r/ prefix)." }
+      - { name: data__title, type: Utf8, nullable: true, description: "Title of the post (present for t3 rows; null for comments)." }
+      - { name: data__body, type: Utf8, nullable: true, description: "Comment body (present for t1 rows; null for posts)." }
+      - { name: data__url, type: Utf8, nullable: true, description: "URL the post points to (t3)." }
+      - { name: data__permalink, type: Utf8, nullable: true, description: "Relative permalink to the item on reddit.com." }
+      - { name: data__created_utc, type: Float64, nullable: true, description: "Creation time as a UTC epoch timestamp (seconds)." }
+
+  # ---------------------------------------------------------------------------
+  - name: submitted
+    description: >-
+      Posts (links and self-posts) the authenticated user has submitted.
+      All rows are kind t3.
+    request:
+      method: GET
+      path: /user/{{input.REDDIT_USERNAME}}/submitted
+      query:
+        - { name: raw_json, from: literal, value: "1" }
+    response:
+      rows_path: [data, children]
+    pagination:
+      mode: cursor_query
+      cursor_param: after
+      response_cursor_path: [data, after]
+      page_size: { default: 100, max: 100, query_param: limit }
+    columns:
+      - { name: kind, type: Utf8, nullable: true, description: "Thing type; t3 for submitted posts." }
+      - { name: data__id, type: Utf8, nullable: true, description: "Base-36 id of the post." }
+      - { name: data__name, type: Utf8, nullable: true, description: "Fullname, e.g. t3_abc123." }
+      - { name: data__subreddit, type: Utf8, nullable: true, description: "Subreddit the post was made to (no r/ prefix)." }
+      - { name: data__title, type: Utf8, nullable: true, description: "Post title." }
+      - { name: data__selftext, type: Utf8, nullable: true, description: "Body text of a self-post (empty for link posts)." }
+      - { name: data__url, type: Utf8, nullable: true, description: "Outbound URL for link posts; permalink for self-posts." }
+      - { name: data__permalink, type: Utf8, nullable: true, description: "Relative permalink to the post." }
+      - { name: data__created_utc, type: Float64, nullable: true, description: "Creation time as a UTC epoch timestamp (seconds)." }
+      - { name: data__score, type: Int64, nullable: true, description: "Net score (upvotes minus downvotes) of the post." }
+      - { name: data__num_comments, type: Int64, nullable: true, description: "Number of comments on the post." }
+
+  # ---------------------------------------------------------------------------
+  - name: comments
+    description: >-
+      Comments the authenticated user has written. All rows are kind t1.
+    request:
+      method: GET
+      path: /user/{{input.REDDIT_USERNAME}}/comments
+      query:
+        - { name: raw_json, from: literal, value: "1" }
+    response:
+      rows_path: [data, children]
+    pagination:
+      mode: cursor_query
+      cursor_param: after
+      response_cursor_path: [data, after]
+      page_size: { default: 100, max: 100, query_param: limit }
+    columns:
+      - { name: kind, type: Utf8, nullable: true, description: "Thing type; t1 for comments." }
+      - { name: data__id, type: Utf8, nullable: true, description: "Base-36 id of the comment." }
+      - { name: data__name, type: Utf8, nullable: true, description: "Fullname, e.g. t1_def456." }
+      - { name: data__subreddit, type: Utf8, nullable: true, description: "Subreddit the comment was made in (no r/ prefix)." }
+      - { name: data__body, type: Utf8, nullable: true, description: "The comment text." }
+      - { name: data__link_title, type: Utf8, nullable: true, description: "Title of the post the comment is on." }
+      - { name: data__link_permalink, type: Utf8, nullable: true, description: "Permalink of the post the comment is on." }
+      - { name: data__permalink, type: Utf8, nullable: true, description: "Relative permalink to the comment itself." }
+      - { name: data__created_utc, type: Float64, nullable: true, description: "Creation time as a UTC epoch timestamp (seconds)." }
+      - { name: data__score, type: Int64, nullable: true, description: "Net score of the comment." }
+
+  # ---------------------------------------------------------------------------
+  - name: subscriptions
+    description: >-
+      Subreddits the authenticated user is subscribed to. Rows are kind t5
+      under data.children[].data.
+    request:
+      method: GET
+      path: /subreddits/mine/subscriber
+      query:
+        - { name: raw_json, from: literal, value: "1" }
+    response:
+      rows_path: [data, children]
+    pagination:
+      mode: cursor_query
+      cursor_param: after
+      response_cursor_path: [data, after]
+      page_size: { default: 100, max: 100, query_param: limit }
+    columns:
+      - { name: kind, type: Utf8, nullable: true, description: "Thing type; t5 for subreddits." }
+      - { name: data__id, type: Utf8, nullable: true, description: "Base-36 id of the subreddit." }
+      - { name: data__name, type: Utf8, nullable: true, description: "Fullname, e.g. t5_2qh1i." }
+      - { name: data__display_name, type: Utf8, nullable: true, description: "Subreddit name without the r/ prefix (e.g. 'python')." }
+      - { name: data__title, type: Utf8, nullable: true, description: "Human-readable title of the subreddit." }
+      - { name: data__subscribers, type: Int64, nullable: true, description: "Total subscriber count of the subreddit." }
+      - { name: data__public_description, type: Utf8, nullable: true, description: "Short public description of the subreddit." }
+      - { name: data__url, type: Utf8, nullable: true, description: "Relative URL of the subreddit (e.g. /r/python/)." }
+
+test_queries:
+  - "SELECT data__subreddit, data__title, data__created_utc FROM reddit.saved LIMIT 1"
+  - "SELECT data__display_name, data__subscribers FROM reddit.subscriptions LIMIT 1"

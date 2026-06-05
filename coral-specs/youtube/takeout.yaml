@@ -1,0 +1,88 @@
+name: youtube_history
+version: 0.1.0
+dsl_version: 3
+backend: file
+description: >-
+  Read the authenticated user's YouTube watch history and search history from a
+  Google Takeout export. The public YouTube Data API no longer exposes watch or
+  search history, so this file-backed source reads the JSON history files that
+  Takeout produces. Use alongside the live `youtube` source
+  (coral-specs/youtube/manifest.yaml).
+
+  NOTE: the path token __SM_DATA__ below is a placeholder. The Second Mind
+  install script (scripts/install_custom_sources.sh) replaces __SM_DATA__ with
+  the absolute path of the backend's data directory before running
+  `coral source add --file`. Place watch-history.json under
+  <data>/youtube/watch/ and search-history.json under <data>/youtube/search/.
+test_queries:
+  - SELECT title, titleUrl, time FROM youtube_history.watch_history LIMIT 1
+  - SELECT title, titleUrl, time FROM youtube_history.search_history LIMIT 1
+tables:
+  - name: watch_history
+    description: >
+      YouTube watch-history entries from Google Takeout ("YouTube and YouTube
+      Music" > "history", JSON format). Each entry is one watched video. The
+      `subtitles` array holds the channel name and URL; `products` lists the
+      Google product(s). Place the file(s) in <data>/youtube/watch/.
+    format: json
+    source:
+      location: "file:///__SM_DATA__/youtube/watch/"
+      glob: "*.json"
+    columns:
+      - name: header
+        type: Utf8
+        nullable: true
+        description: Product header for the entry (typically "YouTube").
+      - name: title
+        type: Utf8
+        nullable: true
+        description: Entry title, e.g. "Watched <video title>".
+      - name: titleUrl
+        type: Utf8
+        nullable: true
+        description: URL of the watched video.
+      - name: time
+        type: Timestamp
+        nullable: true
+        description: When the video was watched (ISO 8601 timestamp).
+      - name: subtitles
+        type: Json
+        nullable: true
+        description: >
+          Array of channel objects ({name, url}) for the video's channel.
+          Query with json_get_* functions.
+      - name: products
+        type: Json
+        nullable: true
+        description: Array of Google products associated with the entry.
+
+  - name: search_history
+    description: >
+      YouTube search-history entries from Google Takeout ("YouTube and YouTube
+      Music" > "history", JSON format). Each entry is one search query. Place
+      the file(s) in <data>/youtube/search/.
+    format: json
+    source:
+      location: "file:///__SM_DATA__/youtube/search/"
+      glob: "*.json"
+    columns:
+      - name: header
+        type: Utf8
+        nullable: true
+        description: Product header for the entry (typically "YouTube").
+      - name: title
+        type: Utf8
+        nullable: true
+        description: Entry title, e.g. "Searched for <query>".
+      - name: titleUrl
+        type: Utf8
+        nullable: true
+        description: URL of the search results page.
+      - name: time
+        type: Timestamp
+        nullable: true
+        description: When the search was performed (ISO 8601 timestamp).
+      - name: products
+        type: Json
+        nullable: true
+        description: Array of Google products associated with the entry.

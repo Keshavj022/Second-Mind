@@ -1,0 +1,214 @@
+name: strava
+version: "0.1.0"
+dsl_version: 3
+backend: http
+
+description: >-
+  Read-only access to a single authenticated Strava athlete's activities and
+  profile via the Strava API v3. Used by Second Mind to compare stated fitness
+  identity against actual training behavior (consistency, recovery, solo vs.
+  social activities).
+
+base_url: https://www.strava.com/api/v3
+
+test_queries:
+  - "SELECT id, name, type, sport_type, start_date_local, distance FROM strava.activities LIMIT 1"
+  - "SELECT id, username, firstname, lastname FROM strava.athlete LIMIT 1"
+
+inputs:
+  ACCESS_TOKEN:
+    kind: secret
+    hint: >-
+      Strava OAuth access token. Use the "Connect with Strava" OAuth flow, or
+      paste a short-lived access token from your Strava API application page
+      (Settings -> My API Application). Tokens expire ~6h; the OAuth flow
+      refreshes automatically.
+    credential:
+      methods:
+        - type: oauth
+          label: "Connect with Strava"
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: disabled
+            redirect_uri: "http://127.0.0.1:0/oauth/callback"
+            redirect_uri_port_mode: random
+            endpoints:
+              authorization_url: "https://www.strava.com/oauth/authorize"
+              token_url: "https://www.strava.com/oauth/token"
+            client:
+              id:
+                input: STRAVA_CLIENT_ID
+              secret:
+                input: STRAVA_CLIENT_SECRET
+                transport: request_body
+            scopes:
+              scope:
+                delimiter: comma
+                values:
+                  - read
+                  - activity:read_all
+        - type: source_config
+          label: "Paste access token"
+
+  STRAVA_CLIENT_ID:
+    kind: secret
+    hint: >-
+      Strava API application Client ID (Settings -> My API Application ->
+      Client ID). Required only for the OAuth "Connect with Strava" flow.
+
+  STRAVA_CLIENT_SECRET:
+    kind: secret
+    hint: >-
+      Strava API application Client Secret (Settings -> My API Application ->
+      Client Secret). Required only for the OAuth "Connect with Strava" flow.
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: "Bearer {{input.ACCESS_TOKEN}}"
+
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+
+rate_limit:
+  extra_statuses:
+    - 429
+  retry_after_header: Retry-After
+
+tables:
+  - name: activities
+    description: >-
+      The authenticated athlete's activities (SummaryActivity), most recent
+      first. Source: GET /athlete/activities. The response body is a JSON
+      array of activities.
+    request:
+      method: GET
+      path: /athlete/activities
+      query:
+        - name: after
+          from: filter
+          key: after
+        - name: before
+          from: filter
+          key: before
+    response:
+      rows_path: []
+    pagination:
+      mode: page
+      page_param: page
+      page_start: 1
+      page_size:
+        default: 100
+        max: 200
+        query_param: per_page
+    filters:
+      - name: after
+        type: Int64
+        description: "Unix epoch seconds; only activities started after this time."
+        required: false
+      - name: before
+        type: Int64
+        description: "Unix epoch seconds; only activities started before this time."
+        required: false
+    columns:
+      - name: id
+        type: Int64
+        nullable: false
+        description: "The unique identifier of the activity."
+      - name: name
+        type: Utf8
+        description: "The name of the activity."
+      - name: type
+        type: Utf8
+        description: "Deprecated activity type (e.g. Run, Ride). Prefer sport_type."
+      - name: sport_type
+        type: Utf8
+        description: "The activity's sport type (e.g. Run, TrailRun, Ride, Workout)."
+      - name: start_date_local
+        type: Timestamp
+        description: "The local start time of the activity (ISO 8601)."
+      - name: distance
+        type: Float64
+        description: "The activity's distance, in meters."
+      - name: moving_time
+        type: Int64
+        description: "The activity's moving time, in seconds."
+      - name: elapsed_time
+        type: Int64
+        description: "The activity's elapsed time, in seconds."
+      - name: total_elevation_gain
+        type: Float64
+        description: "The activity's total elevation gain, in meters."
+      # RESEARCH: average_heartrate is defined on SummaryActivity, but in
+      # practice the GET /athlete/activities (summary) response often omits it
+      # for activities without HR data; full HR may require the detailed
+      # activity endpoint GET /activities/{id}. Kept here (nullable) since it is
+      # part of the documented SummaryActivity schema; expect NULLs.
+      - name: average_heartrate
+        type: Float64
+        nullable: true
+        description: "The activity's average heart rate, in beats per minute (may be NULL on summary responses)."
+      - name: average_speed
+        type: Float64
+        description: "The activity's average speed, in meters per second."
+      - name: kudos_count
+        type: Int64
+        description: "The number of kudos given for this activity."
+      - name: athlete_count
+        type: Int64
+        description: "The number of athletes that took part in this activity (1 = solo)."
+
+  - name: athlete
+    description: >-
+      The currently authenticated athlete's profile (DetailedAthlete).
+      Source: GET /athlete. Returns a single object.
+    request:
+      method: GET
+      path: /athlete
+    # GET /athlete returns a single JSON object, not an array. Use
+    # row_strategy: direct with pagination: none so Coral maps the bare object
+    # to a single row (same pattern as gmail.profile).
+    response:
+      row_strategy: direct
+    pagination:
+      mode: none
+    columns:
+      - name: id
+        type: Int64
+        nullable: false
+        description: "The unique identifier of the athlete."
+      - name: username
+        type: Utf8
+        nullable: true
+        description: "The athlete's username."
+      - name: firstname
+        type: Utf8
+        description: "The athlete's first name."
+      - name: lastname
+        type: Utf8
+        description: "The athlete's last name."
+      - name: city
+        type: Utf8
+        nullable: true
+        description: "The athlete's city."
+      - name: state
+        type: Utf8
+        nullable: true
+        description: "The athlete's state or geographical region."
+      - name: country
+        type: Utf8
+        nullable: true
+        description: "The athlete's country."
+      - name: sex
+        type: Utf8
+        nullable: true
+        description: "The athlete's sex (M or F)."
+      - name: weight
+        type: Float64
+        nullable: true
+        description: "The athlete's weight, in kilograms."

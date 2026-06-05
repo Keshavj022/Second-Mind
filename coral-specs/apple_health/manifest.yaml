@@ -1,0 +1,83 @@
+# Apple Health — file-backed Coral source (Parquet produced by scripts/import_apple_health.py).
+# __SM_DATA__ is substituted with the absolute data directory at install time by the
+# Second Mind backend (app/sources/installer.py). For a manual install, replace it with
+# the absolute path to this repo's data/ directory.
+name: apple_health
+version: 0.1.0
+dsl_version: 3
+backend: file
+test_queries:
+  - SELECT * FROM apple_health.sleep LIMIT 1
+  - SELECT * FROM apple_health.steps LIMIT 1
+tables:
+  - name: sleep
+    description: Sleep analysis records (asleep / in bed / awake) with computed duration.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/sleep/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: value, type: Utf8, description: "HKCategoryValueSleepAnalysis* (InBed/Asleep*/Awake)" }
+      - { name: source_name, type: Utf8 }
+      - { name: duration_minutes, type: Float64 }
+  - name: steps
+    description: Step count samples.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/steps/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: value, type: Float64 }
+      - { name: source_name, type: Utf8 }
+  - name: heart_rate
+    description: Heart-rate samples (bpm).
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/heart_rate/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: value, type: Float64 }
+      - { name: source_name, type: Utf8 }
+  - name: active_energy
+    description: Active energy burned (kcal).
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/active_energy/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: value, type: Float64 }
+      - { name: unit, type: Utf8 }
+      - { name: source_name, type: Utf8 }
+  - name: workouts
+    description: Workouts with type, duration, distance, and energy.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/workouts/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: workout_type, type: Utf8 }
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: duration_minutes, type: Float64 }
+      - { name: total_distance, type: Float64 }
+      - { name: total_energy_burned, type: Float64 }
+      - { name: source_name, type: Utf8 }
+  - name: mindful_minutes
+    description: Mindful-session records with computed duration.
+    format: parquet
+    source:
+      location: "file://__SM_DATA__/apple_health/mindful_minutes/"
+      glob: "**/*.parquet"
+    columns:
+      - { name: start_date, type: Timestamp }
+      - { name: end_date, type: Timestamp }
+      - { name: duration_minutes, type: Float64 }
+      - { name: source_name, type: Utf8 }

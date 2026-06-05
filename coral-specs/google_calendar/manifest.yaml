@@ -1,0 +1,373 @@
+# Second Mind — Google Calendar source spec
+# Based on the Coral core google_calendar spec
+# (vendor/coral/sources/core/google_calendar/manifest.yaml), trimmed to the
+# tables Second Mind needs (calendars + events) and the calendar.readonly scope.
+#
+# Read-only access to the authenticated user's Google Calendar (Calendar API v3).
+# Feeds the synthesis pipeline: meeting density, deep-work blocks held vs skipped,
+# time in 1:1s with people the user said matter.
+name: google_calendar
+version: "0.1.0"
+dsl_version: 3
+backend: http
+description: >-
+  Read-only Google Calendar (Calendar API v3): the authenticated user's
+  calendar list and events. Scope: calendar.readonly.
+
+inputs:
+  GOOGLE_CALENDAR_API_BASE:
+    kind: variable
+    default: https://www.googleapis.com/calendar/v3
+    hint: |
+      Base URL for the Google Calendar API. Keep the default unless testing
+      against a mock Calendar-compatible API.
+  GOOGLE_CALENDAR_OAUTH_CLIENT_ID:
+    kind: secret
+    hint: |
+      Google OAuth 2.0 client ID (Desktop app) from a Google Cloud project with
+      the Google Calendar API enabled. Used only during the guided OAuth flow.
+  GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET:
+    kind: secret
+    hint: |
+      Google OAuth 2.0 client secret paired with GOOGLE_CALENDAR_OAUTH_CLIENT_ID.
+      Sent only to the token endpoint during the guided OAuth flow.
+  GOOGLE_CALENDAR_ACCESS_TOKEN:
+    kind: secret
+    hint: |
+      Read-only OAuth 2.0 access token for the Google Calendar API. Obtained
+      automatically by the "Connect Google Calendar" OAuth flow, or paste a
+      token issued with the https://www.googleapis.com/auth/calendar.readonly
+      scope (e.g. from the OAuth 2.0 Playground). Paste the raw token value,
+      without a "Bearer " prefix.
+    credential:
+      methods:
+        - type: oauth
+          label: Connect Google Calendar
+          description: Use Google OAuth to retrieve a Calendar access token.
+          oauth:
+            flow:
+              type: authorization_code
+              pkce: required
+            redirect_uri: http://127.0.0.1/oauth/callback
+            redirect_uri_port_mode: random
+            endpoints:
+              authorization_url: https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent
+              token_url: https://oauth2.googleapis.com/token
+            client:
+              id:
+                input: GOOGLE_CALENDAR_OAUTH_CLIENT_ID
+              secret:
+                input: GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET
+                transport: request_body
+            scopes:
+              scope:
+                delimiter: space
+                values:
+                  - https://www.googleapis.com/auth/calendar.readonly
+        - type: source_config
+          label: Paste access token
+          description: Paste an existing Google Calendar OAuth access token.
+
+base_url: "{{input.GOOGLE_CALENDAR_API_BASE}}"
+
+auth:
+  type: HeaderAuth
+  headers:
+    - name: Authorization
+      from: template
+      template: Bearer {{input.GOOGLE_CALENDAR_ACCESS_TOKEN}}
+
+request_headers:
+  - name: Accept
+    from: literal
+    value: application/json
+
+rate_limit:
+  extra_statuses: [429]
+  retry_after_header: Retry-After
+
+# The events query needs a calendar_id; "primary" is the user's main calendar
+# and always exists. calendars has no required filter.
+test_queries:
+  - SELECT id, summary FROM google_calendar.calendars LIMIT 1
+  - SELECT id, summary, start_date_time FROM google_calendar.events WHERE calendar_id = 'primary' LIMIT 1
+
+tables:
+  # ----------------------------------------------------------------------------
+  # calendars — the user's calendar list (CalendarList.list)
+  # GET /users/me/calendarList -> { items: [...], nextPageToken }
+  # https://developers.google.com/calendar/api/v3/reference/calendarList/list
+  # ----------------------------------------------------------------------------
+  - name: calendars
+    description: Calendars on the authenticated user's calendar list.
+    guide: |
+      Start here to discover calendar IDs. Pass an `id` value to the
+      `google_calendar.events` table via `WHERE calendar_id = '<id>'`, or use
+      'primary' for the user's main calendar.
+    request:
+      method: GET
+      path: /users/me/calendarList
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 100
+        max: 250
+        query_param: maxResults
+    columns:
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Calendar identifier (use as calendar_id when querying events).
+        expr:
+          kind: path
+          path:
+            - id
+      - name: summary
+        type: Utf8
+        nullable: true
+        description: Title of the calendar.
+        expr:
+          kind: path
+          path:
+            - summary
+      - name: description
+        type: Utf8
+        nullable: true
+        description: Description of the calendar.
+        expr:
+          kind: path
+          path:
+            - description
+      - name: time_zone
+        type: Utf8
+        nullable: true
+        description: The calendar's time zone (timeZone).
+        expr:
+          kind: path
+          path:
+            - timeZone
+      - name: access_role
+        type: Utf8
+        nullable: true
+        description: The user's access role for this calendar (accessRole), e.g. owner, reader.
+        expr:
+          kind: path
+          path:
+            - accessRole
+      - name: selected
+        type: Boolean
+        nullable: true
+        description: Whether the calendar is selected in the Google Calendar UI.
+        expr:
+          kind: path
+          path:
+            - selected
+      - name: primary
+        type: Boolean
+        nullable: true
+        description: Whether this is the authenticated user's primary calendar.
+        expr:
+          kind: path
+          path:
+            - primary
+
+  # ----------------------------------------------------------------------------
+  # events — events on a given calendar (Events.list)
+  # GET /calendars/{calendarId}/events -> { items: [...], nextPageToken }
+  # https://developers.google.com/calendar/api/v3/reference/events/list
+  # calendar_id is a filter substituted into the path template; default 'primary'.
+  # singleEvents=true + orderBy=startTime expand recurring events to concrete times.
+  # ----------------------------------------------------------------------------
+  - name: events
+    description: Events on a single Google Calendar.
+    guide: |
+      Query with `WHERE calendar_id = '<id>'` (use 'primary' for the main
+      calendar, or any id from google_calendar.calendars; omitting it also
+      defaults to 'primary'). Bound the window with `time_min` / `time_max` as
+      RFC3339 timestamps, e.g. time_min = '2026-05-01T00:00:00Z'.
+    filters:
+      - name: calendar_id
+        description: Calendar ID, e.g. 'primary' or an id from google_calendar.calendars.
+        required: false
+      - name: time_min
+        description: Lower bound (RFC3339) for an event's end time (timeMin).
+        required: false
+      - name: time_max
+        description: Upper bound (RFC3339) for an event's start time (timeMax).
+        required: false
+    request:
+      method: GET
+      path: /calendars/{{filter.calendar_id|primary}}/events
+      query:
+        - name: timeMin
+          from: filter
+          key: time_min
+        - name: timeMax
+          from: filter
+          key: time_max
+        - name: singleEvents
+          from: literal
+          value: "true"
+        - name: orderBy
+          from: literal
+          value: "startTime"
+    response:
+      rows_path:
+        - items
+    pagination:
+      mode: cursor_query
+      cursor_param: pageToken
+      response_cursor_path:
+        - nextPageToken
+      page_size:
+        default: 250
+        max: 2500
+        query_param: maxResults
+    columns:
+      - name: calendar_id
+        type: Utf8
+        nullable: false
+        description: Calendar ID path value, or 'primary' when omitted.
+        expr:
+          kind: coalesce
+          exprs:
+            - kind: from_filter
+              key: calendar_id
+            - kind: literal
+              value: primary
+      - name: id
+        type: Utf8
+        nullable: false
+        description: Opaque event identifier.
+        expr:
+          kind: path
+          path:
+            - id
+      - name: summary
+        type: Utf8
+        nullable: true
+        description: Title of the event.
+        expr:
+          kind: path
+          path:
+            - summary
+      - name: status
+        type: Utf8
+        nullable: true
+        description: "Event status: confirmed, tentative, or cancelled."
+        expr:
+          kind: path
+          path:
+            - status
+      - name: start_date_time
+        type: Timestamp
+        nullable: true
+        description: Start timestamp for timed events (start.dateTime).
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - start
+              - dateTime
+      - name: start_date
+        type: Utf8
+        nullable: true
+        description: Start date for all-day events (start.date, YYYY-MM-DD).
+        expr:
+          kind: path
+          path:
+            - start
+            - date
+      - name: end_date_time
+        type: Timestamp
+        nullable: true
+        description: End timestamp for timed events (end.dateTime).
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - end
+              - dateTime
+      - name: end_date
+        type: Utf8
+        nullable: true
+        description: End date for all-day events (end.date, YYYY-MM-DD).
+        expr:
+          kind: path
+          path:
+            - end
+            - date
+      - name: organizer__email
+        type: Utf8
+        nullable: true
+        description: Email of the event organizer (organizer.email).
+        expr:
+          kind: path
+          path:
+            - organizer
+            - email
+      - name: creator__email
+        type: Utf8
+        nullable: true
+        description: Email of the event creator (creator.email).
+        expr:
+          kind: path
+          path:
+            - creator
+            - email
+      - name: location
+        type: Utf8
+        nullable: true
+        description: Geographic location of the event as free-form text.
+        expr:
+          kind: path
+          path:
+            - location
+      - name: attendees
+        type: Json
+        nullable: true
+        description: Array of attendee objects (each with email, responseStatus, organizer, self).
+        expr:
+          kind: path
+          path:
+            - attendees
+      - name: html_link
+        type: Utf8
+        nullable: true
+        description: Link to the event in the Google Calendar UI (htmlLink).
+        expr:
+          kind: path
+          path:
+            - htmlLink
+      - name: created
+        type: Timestamp
+        nullable: true
+        description: Creation time of the event.
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - created
+      - name: updated
+        type: Timestamp
+        nullable: true
+        description: Last modification time of the event.
+        expr:
+          kind: format_timestamp
+          input: iso8601
+          expr:
+            kind: path
+            path:
+              - updated
